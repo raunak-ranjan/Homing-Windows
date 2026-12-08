@@ -1,4 +1,4 @@
-"""Stage 2 Advanced File Management pages & cancellable workers for Homing 0.5.0."""
+"""Stage 2 Advanced File Management pages & cancellable workers for Homing 0.6.0."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Main application window and UI workflow coordinator for Homing 0.5.0."""
+"""Main application window and UI workflow coordinator for Homing 0.6.0."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ from ui.stage2_pages import Stage2PagesMixin
 from ui.theme import ThemeManager, ThemePalette, build_stylesheet
 
 
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.6.0"
 
 _PAGE_ALIASES = {
     "Dashboard": "Dashboard",
@@ -135,7 +135,7 @@ class _TaskWorker(QThread):
 
 
 class HomingDashboard(QMainWindow, Stage2PagesMixin):
-    """Homing 0.5.0 main desktop window."""
+    """Homing 0.6.0 main desktop window."""
 
     def __init__(self, db_path: Path | None = None):
         super().__init__()

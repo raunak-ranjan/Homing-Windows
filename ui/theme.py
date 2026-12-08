@@ -1,4 +1,4 @@
-"""Central theme palette, tokens, and stylesheet manager for Homing 0.5.0."""
+"""Central theme palette, tokens, and stylesheet manager for Homing 0.6.0."""
 
 from __future__ import annotations
 

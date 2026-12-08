@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller specification for Homing 0.5.0 (Windows onedir GUI build)."""
+"""PyInstaller specification for Homing 0.6.0 (Windows onedir GUI build)."""
 
 from pathlib import Path
 

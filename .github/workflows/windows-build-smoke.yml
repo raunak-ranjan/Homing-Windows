@@ -56,11 +56,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifact | Out-Null
-          Compress-Archive -Path dist\Homing -DestinationPath artifact\Homing-0.5.0-Windows-x64-CI.zip -Force
+          Compress-Archive -Path dist\Homing -DestinationPath artifact\Homing-0.6.0-Windows-x64-CI.zip -Force
 
       - name: Upload CI build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Homing-0.5.0-Windows-x64-CI
-          path: artifact/Homing-0.5.0-Windows-x64-CI.zip
+          name: Homing-0.6.0-Windows-x64-CI
+          path: artifact/Homing-0.6.0-Windows-x64-CI.zip
           retention-days: 14

@@ -1,4 +1,4 @@
-"""Reusable Fluent-inspired UI components for Homing 0.5.0."""
+"""Reusable Fluent-inspired UI components for Homing 0.6.0."""
 
 from __future__ import annotations
 

@@ -1,0 +1,79 @@
+========================================================================
+HOMING 0.6.0 — SECURITY DISCLOSURES, SAFETY GUARANTEES & LIMITATIONS
+========================================================================
+
+1. EXPERIMENTAL RELEASE STATUS & LIVE RUNTIME DISCLOSURE
+--------------------------------------------------------
+This portable archive is distributed as an EXPERIMENTAL PORTABLE BUILD
+for Homing 0.6.0.
+
+* Source code verification: 82 automated unit tests were executed;
+  81 passed and 1 skipped (test_24 requires Windows symlink creation
+  privileges, WinError 1314).
+* Automated Windows CI build & smoke test: Scheduled to run on
+  windows-latest via .github/workflows/windows-build-smoke.yml upon push
+  (builds --onedir executable with PyInstaller 6.22.3 and runs frozen
+  Homing.exe --smoke-test with isolated LOCALAPPDATA).
+* Manual interactive runtime verification: PENDING. Automated CI smoke
+  testing verifies startup and SQLite initialization, not full
+  interactive UI workflows on an end-user PC. Windows Application
+  Control on the local build host blocks launching unsigned binaries
+  (WinError 4551: An Application Control policy has blocked this file).
+
+
+2. UNSIGNED EXECUTABLE & WINDOWS SECURITY WARNINGS
+--------------------------------------------------
+* Homing.exe is currently UNSIGNED (no Authenticode publisher signature
+  or Microsoft certification).
+* Depending on your Windows 10/11 security configuration, Windows
+  SmartScreen, Windows Defender Smart App Control, or enterprise WDAC /
+  AppLocker policies may warn or block execution of unsigned binaries.
+* IMPORTANT: Do NOT disable Smart App Control, WDAC, Windows Defender,
+  or other OS security protections to run this build. If your system
+  enforces signed-only execution policies, wait for a signed release or
+  test only in an authorized evaluation environment.
+
+
+3. PERMISSIONS & TELEMETRY DISCLOSURE
+-------------------------------------
+* No administrator rights required: Homing's manifest specifies
+  requestedExecutionLevel="asInvoker" (standard user permissions).
+* Local-only operation: Inspection of Homing's source code confirms
+  there is no telemetry, analytics, update-check network call, or cloud
+  file upload implemented. All scanning, hashing, planning, rule
+  evaluation, and SQLite persistence run locally on your machine.
+
+
+4. USER DATA & DATABASE SAFETY
+------------------------------
+* Database location (packaged EXE):
+    %LOCALAPPDATA%\Homing\homing.db
+* Sensitive file protection: Files matching .env, .env.* (.env.local,
+  .env.production, etc.), protected extensions (.pem, .key, .p12, .pfx,
+  .kdbx, .env, .asc, .gpg), sensitive filename patterns (passwords,
+  credentials, recovery/backup codes, API tokens/keys, SSH keys), and
+  symlinks/Windows reparse points are excluded from scanning, preview,
+  search, duplicate detection, and organisation.
+* Non-destructive defaults:
+  - Starting Homing never moves, renames, or deletes files automatically.
+  - Organisation requires explicit per-file/bulk selection AND modal
+    confirmation.
+  - Duplicate Finder is read-only (no automatic or built-in deletion).
+  - Empty Folder Analyzer is read-only (no automatic deletion).
+* Backup recommendation: Always create a copy of
+  %LOCALAPPDATA%\Homing\homing.db before upgrading or testing new builds.
+
+
+5. UNDO & RECOVERY LIMITATIONS
+------------------------------
+* Cross-volume moves use staged copying + SHA-256 verification before
+  publishing and removing the source.
+* Individual Undo and full-session Undo verify destination state before
+  restoring: if a moved file was deleted, moved externally, or modified
+  (size, SHA-256, or timestamp change) after Homing organised it, Undo
+  will refuse silent overwrite/restore unless explicitly confirmed, or
+  report the discrepancy cleanly.
+* Interrupted operations detected on startup are reconciled strictly;
+  ambiguous states are surfaced in Organisation & Undo for explicit
+  manual resolution rather than guessing.
+========================================================================
