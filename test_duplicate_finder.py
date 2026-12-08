@@ -104,8 +104,9 @@ class TestDuplicateFinder(unittest.TestCase):
         with patch("core.duplicate_finder._is_symlink_or_reparse_point", side_effect=fake_reparse):
             report = find_duplicates(str(self.root))
 
-        self.assertGreaterEqual(report.skipped_protected, 4)
+        self.assertEqual(report.skipped_protected, 4)
         self.assertEqual(report.duplicate_groups, [])
+        self.assertTrue((self.root / ".env").is_file() and (self.root / "copy" / ".env").is_file())
         self.assertTrue(reparse_target.is_file() and reparse_dup.is_file())
 
     def test_05_handles_unreadable_file_and_changing_file(self) -> None:

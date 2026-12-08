@@ -63,6 +63,35 @@ class SearchEngineTests(unittest.TestCase):
             ready = index.search(SearchCriteria(status_filter="ready", sort_by="size_desc"))
             self.assertEqual([r.filename for r in ready], ["alpha_report.pdf"])
 
+    def test_preview_and_search_consistency_for_env_and_sensitive_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "workspace"
+            root.mkdir()
+
+            (root / ".env").write_bytes(b"KEY=1")
+            (root / ".env.local").write_bytes(b"KEY=2")
+            (root / ".env.production").write_bytes(b"KEY=3")
+            (root / "wallet.pem").write_bytes(b"PEM")
+            (root / "api_token.txt").write_bytes(b"TOK")
+            (root / "normal.txt").write_bytes(b"hello")
+
+            report = scan_folder(str(root))
+            plan = create_organization_plan(report)
+            index = SearchIndex.from_scan(report, plan=plan)
+
+            self.assertEqual([m.filename for m in plan.moves], ["normal.txt"])
+            self.assertEqual(len(plan.skipped), 5)
+
+            protected = index.search(SearchCriteria(status_filter="protected", sort_by="name_asc"))
+            self.assertEqual(
+                [r.filename for r in protected],
+                [".env", ".env.local", ".env.production", "api_token.txt", "wallet.pem"],
+            )
+            self.assertTrue(all(r.is_protected and r.is_skipped and r.status == "Protected" for r in protected))
+
+            ready = index.search(SearchCriteria(status_filter="ready"))
+            self.assertEqual([r.filename for r in ready], ["normal.txt"])
+
 
 if __name__ == "__main__":
     unittest.main()

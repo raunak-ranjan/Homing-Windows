@@ -63,9 +63,13 @@ class OrganizationPlan:
 def is_sensitive_file(file_path: Path) -> bool:
     """Conservatively identify potentially sensitive files."""
 
-    name = file_path.name.lower()
+    path = Path(file_path)
+    name = path.name.lower()
 
-    if file_path.suffix.lower() in PROTECTED_EXTENSIONS:
+    if name == ".env" or name.startswith(".env."):
+        return True
+
+    if path.suffix.lower() in PROTECTED_EXTENSIONS:
         return True
 
     if name in PROTECTED_PATTERNS:

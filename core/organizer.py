@@ -9,7 +9,6 @@ import hashlib
 import os
 from pathlib import Path
 import shutil
-import stat
 import sys
 from typing import Any, Callable, Sequence
 import uuid
@@ -26,6 +25,7 @@ from core.database import (
     update_transaction_item,
 )
 from core.planner import PlannedMove, get_unique_destination, is_sensitive_file
+from core.scanner import _is_symlink_or_reparse_point
 
 
 VALID_RESOLUTIONS = ("keep_source", "keep_destination", "dismiss")
@@ -83,25 +83,7 @@ def _compute_sha256(file_path: Path) -> str:
 
 def _is_protected_file(file_path: Path) -> bool:
     """Defense-in-depth check for sensitive credential and environment files."""
-    name = file_path.name.lower()
-    if name == ".env" or name.startswith(".env."):
-        return True
     return is_sensitive_file(file_path)
-
-
-def _is_symlink_or_reparse_point(path: Path) -> bool:
-    """Detect symlinks and Windows reparse points (junctions/mount points)."""
-    try:
-        if path.is_symlink():
-            return True
-        lstat = os.lstat(path)
-        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-        file_attrs = getattr(lstat, "st_file_attributes", 0)
-        if reparse_flag and (file_attrs & reparse_flag):
-            return True
-    except OSError:
-        return False
-    return False
 
 
 def _abspath_long_no_follow(path: Path) -> Path:

@@ -124,6 +124,8 @@ class TestOrganizer(unittest.TestCase):
 
     def test_03_sensitive_file_protection_defense_in_depth(self) -> None:
         env_file = self._make_file(".env", b"SECRET=123")
+        env_local_file = self._make_file(".env.local", b"LOCAL_SECRET=456")
+        env_prod_file = self._make_file(".env.production", b"PROD_SECRET=789")
         recovery_file = self._make_file("my_recovery code.txt", b"1234-5678")
         pem_file = self._make_file("server.pem", b"PRIVATE KEY")
         safe_file = self._make_file("notes.txt", b"hello")
@@ -134,6 +136,20 @@ class TestOrganizer(unittest.TestCase):
                 filename=".env",
                 source=str(env_file),
                 destination=str(self.root / "Others" / ".env"),
+                category="Others",
+                status="Ready for review",
+            ),
+            PlannedMove(
+                filename=".env.local",
+                source=str(env_local_file),
+                destination=str(self.root / "Others" / ".env.local"),
+                category="Others",
+                status="Ready for review",
+            ),
+            PlannedMove(
+                filename=".env.production",
+                source=str(env_prod_file),
+                destination=str(self.root / "Others" / ".env.production"),
                 category="Others",
                 status="Ready for review",
             ),
@@ -165,9 +181,13 @@ class TestOrganizer(unittest.TestCase):
         )
         self.assertEqual(result.status, "PARTIAL")
         self.assertEqual(result.successful_files, 1)
-        self.assertEqual(result.skipped_files, 3)
+        self.assertEqual(result.skipped_files, 5)
 
         self.assertTrue(env_file.is_file())
+        self.assertTrue(env_local_file.is_file())
+        self.assertTrue(env_prod_file.is_file())
+        self.assertFalse((self.root / "Others" / ".env.local").exists())
+        self.assertFalse((self.root / "Others" / ".env.production").exists())
         self.assertTrue(recovery_file.is_file())
         self.assertTrue(pem_file.is_file())
         self.assertFalse(safe_file.exists())

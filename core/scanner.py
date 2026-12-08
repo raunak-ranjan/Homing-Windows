@@ -1,8 +1,10 @@
 
+import os
 from pathlib import Path
 from dataclasses import dataclass
 from datetime import datetime
 from collections import defaultdict
+import stat
 
 
 # File categories and their extensions
@@ -65,6 +67,21 @@ class ScanReport:
     errors: list
 
 
+def _is_symlink_or_reparse_point(path: Path) -> bool:
+    """Detect symlinks and Windows reparse points (junctions/mount points)."""
+    try:
+        if path.is_symlink():
+            return True
+        lstat = os.lstat(path)
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        file_attrs = getattr(lstat, "st_file_attributes", 0)
+        if reparse_flag and (file_attrs & reparse_flag):
+            return True
+    except OSError:
+        return False
+    return False
+
+
 def get_category(extension: str) -> str:
     """Identify a file category using its extension."""
 
@@ -122,7 +139,7 @@ def scan_folder(folder_path: str) -> ScanReport:
         for item in folder.iterdir():
 
             try:
-                if item.is_symlink() or not item.is_file():
+                if _is_symlink_or_reparse_point(item) or not item.is_file():
                     continue
 
                 stats = item.stat()

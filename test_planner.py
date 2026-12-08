@@ -20,7 +20,10 @@ class TestPlanner(unittest.TestCase):
             (workspace / "avatar.png").write_bytes(b"png-bytes")
             (workspace / "song.aac").write_bytes(b"aac-bytes")
             (workspace / "unknown.dat").write_bytes(b"bin-bytes")
-            (workspace / "secrets.env").write_bytes(b"SECRET=1")
+            (workspace / "normal.txt").write_bytes(b"plain-text")
+            (workspace / ".env").write_bytes(b"SECRET=1")
+            (workspace / ".env.local").write_bytes(b"LOCAL=1")
+            (workspace / ".env.production").write_bytes(b"PROD=1")
             (workspace / "my_recovery code.txt").write_bytes(b"code")
             (workspace / "cert.pem").write_bytes(b"key")
 
@@ -34,12 +37,12 @@ class TestPlanner(unittest.TestCase):
 
             plan = create_organization_plan(report)
 
-            self.assertEqual(plan.total_files, 4)
-            self.assertEqual(len(plan.skipped), 3)
+            self.assertEqual(plan.total_files, 5)
+            self.assertEqual(len(plan.skipped), 5)
             self.assertEqual(
                 plan.category_counts,
                 {
-                    "Documents": 1,
+                    "Documents": 2,
                     "Images": 1,
                     "Audio": 1,
                     "Others": 1,
@@ -47,7 +50,10 @@ class TestPlanner(unittest.TestCase):
             )
 
             by_name = {move.filename: move for move in plan.moves}
-            self.assertEqual(set(by_name.keys()), {"invoice.pdf", "avatar.png", "song.aac", "unknown.dat"})
+            self.assertEqual(
+                set(by_name.keys()),
+                {"invoice.pdf", "avatar.png", "song.aac", "unknown.dat", "normal.txt"},
+            )
             self.assertTrue(by_name["invoice.pdf"].destination.endswith("invoice (1).pdf"))
             self.assertEqual(by_name["avatar.png"].category, "Images")
             self.assertEqual(by_name["song.aac"].category, "Audio")
@@ -61,11 +67,17 @@ class TestPlanner(unittest.TestCase):
             self.assertFalse((workspace / "Images").exists())
 
     def test_is_sensitive_file_detection(self) -> None:
-        self.assertTrue(is_sensitive_file(Path("wallet.pem")))
-        self.assertTrue(is_sensitive_file(Path("service_api_token.json")))
+        self.assertTrue(is_sensitive_file(Path(".env")))
+        self.assertTrue(is_sensitive_file(Path(".env.local")))
+        self.assertTrue(is_sensitive_file(Path(".env.production")))
         self.assertTrue(is_sensitive_file(Path("secrets.env")))
+        self.assertTrue(is_sensitive_file(Path("wallet.pem")))
+        self.assertTrue(is_sensitive_file(Path("private.key")))
+        self.assertTrue(is_sensitive_file(Path("service_api_token.json")))
+        self.assertTrue(is_sensitive_file(Path("my_password.txt")))
         self.assertTrue(is_sensitive_file(Path("id_rsa")))
         self.assertFalse(is_sensitive_file(Path("semester_notes.pdf")))
+        self.assertFalse(is_sensitive_file(Path("normal.txt")))
 
 
 if __name__ == "__main__":
