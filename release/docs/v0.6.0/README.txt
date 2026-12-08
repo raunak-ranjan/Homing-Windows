@@ -5,11 +5,13 @@ HOMING FOR WINDOWS — VERSION 0.6.0 (EXPERIMENTAL PORTABLE BUILD - x64)
 STATUS NOTICE — EXPERIMENTAL PORTABLE BUILD
 -------------------------------------------
 Homing 0.6.0 Portable (Windows 10/11 x64) is an EXPERIMENTAL PORTABLE
-BUILD. All 82 automated unit tests (81 passed, 1 skipped due to Windows
-symlink creation privilege WinError 1314) pass on source. Automated
-Windows CI packaging and frozen-EXE smoke testing for 0.6.0 will run on
-GitHub Actions upon push, while full manual interactive UI testing on an
-end-user Windows PC remains pending.
+BUILD (Git commit 34b022b). All 82 automated unit tests (81 passed,
+1 skipped due to Windows symlink creation privilege WinError 1314) and
+Windows GitHub Actions CI (run 48181836138) passed — including the
+PyInstaller 6.22.3 --onedir build, frozen Homing.exe --smoke-test
+with isolated LOCALAPPDATA SQLite initialization and integrity checks,
+and portable artifact packaging/upload. However, full manual interactive
+UI testing on an end-user Windows PC remains pending.
 
 Do NOT treat this portable build as a fully runtime-tested public
 release. Read SECURITY_AND_LIMITATIONS.txt before running.

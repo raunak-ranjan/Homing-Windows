@@ -5,15 +5,17 @@ HOMING 0.6.0 — SECURITY DISCLOSURES, SAFETY GUARANTEES & LIMITATIONS
 1. EXPERIMENTAL RELEASE STATUS & LIVE RUNTIME DISCLOSURE
 --------------------------------------------------------
 This portable archive is distributed as an EXPERIMENTAL PORTABLE BUILD
-for Homing 0.6.0.
+for Homing 0.6.0 (Git commit 34b022b31a79397376b093574580893df139b1f4).
 
 * Source code verification: 82 automated unit tests were executed;
   81 passed and 1 skipped (test_24 requires Windows symlink creation
   privileges, WinError 1314).
-* Automated Windows CI build & smoke test: Scheduled to run on
-  windows-latest via .github/workflows/windows-build-smoke.yml upon push
-  (builds --onedir executable with PyInstaller 6.22.3 and runs frozen
-  Homing.exe --smoke-test with isolated LOCALAPPDATA).
+* Automated Windows CI build & smoke test (GitHub Actions run
+  48181836138 on windows-latest): PASSED — built the Windows --onedir
+  executable with PyInstaller 6.22.3, launched the actual frozen
+  Homing.exe (--smoke-test) with isolated LOCALAPPDATA, verified SQLite
+  database initialization and integrity, and packaged/uploaded the
+  portable CI artifact.
 * Manual interactive runtime verification: PENDING. Automated CI smoke
   testing verifies startup and SQLite initialization, not full
   interactive UI workflows on an end-user PC. Windows Application

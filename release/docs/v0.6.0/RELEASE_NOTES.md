@@ -2,7 +2,8 @@
 
 - **Release Version**: `0.6.0`
 - **Platform**: Windows 10 / Windows 11 (x64 Portable)
-- **Release Status**: **Experimental Portable Build** (unsigned `Homing.exe`; local automated regression tests pass (`82` tests: `81` passed, `1` skipped for `WinError 1314`); `0.6.0` Windows CI build & `--smoke-test` pending push; manual interactive UI testing on an end-user PC pending)
+- **Git Commit**: `34b022b` (`34b022b31a79397376b093574580893df139b1f4`)
+- **Release Status**: **Experimental Portable Build** (unsigned `Homing.exe`; automated regression tests (`82` total: `81` passed, `1` skipped for `WinError 1314`) and Windows GitHub Actions CI (run `48181836138`) passed PyInstaller `6.22.3` build and frozen `Homing.exe --smoke-test`; manual interactive UI testing on an end-user PC remains pending)
 
 ---
 
@@ -28,5 +29,7 @@
 | Check | Result |
 | --- | --- |
 | Automated unit test suite (`unittest discover -v`) | **82 tests: 81 passed, 1 skipped** (`test_24` skipped due to Windows symlink creation privilege `WinError 1314`) |
-| Windows CI build & `--smoke-test` (`windows-latest`) | **Pending `0.6.0` push** (prior `0.5.0` CI run `48154903055` passed PyInstaller `6.22.3` build and frozen `Homing.exe --smoke-test`) |
+| Windows CI build (`windows-latest`, run `48181836138`, commit `34b022b`) | **Passed** — built `--onedir` executable via `PyInstaller 6.22.3` (`Homing.spec`) |
+| Frozen `Homing.exe` CI smoke test (`--smoke-test`) | **Passed** — launched actual frozen `Homing.exe` with isolated `LOCALAPPDATA`, verified SQLite database initialization and `PRAGMA integrity_check` |
+| Portable CI artifact packaging & upload | **Passed** (`Homing-0.6.0-Windows-x64-CI`) |
 | Manual interactive UI testing on an end-user Windows PC | **Pending** (unsigned `Homing.exe`; local build host blocks unsigned `.exe` via Windows Application Control `WinError 4551`) |
