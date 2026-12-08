@@ -2,7 +2,7 @@
 
 A local-first Windows desktop utility built with Python 3.11, PySide6, and SQLite to inspect, search, categorise, and safely organise cluttered user folders (**Downloads** and **Desktop**) without cloud uploads, telemetry, or unapproved file changes.
 
-> **Experimental Portable Build Warning**: Source-level automated tests (`57/57`) and static PyInstaller bundle checks have passed, **but live execution of the compiled `Homing.exe` has NOT passed runtime verification** because Windows Application Control blocks unsigned executables on the build machine (`WinError 4551`). Do **not** disable Windows security features to run unsigned binaries.
+> **Experimental Portable Build Warning**: This release remains **experimental**. Automated regression tests (`69` tests: `68` passed, `1` skipped due to Windows symlink creation privilege `WinError 1314`) and Windows GitHub Actions CI (run `48154903055`) have passed — CI built the PyInstaller `--onedir` package, launched the actual frozen `Homing.exe` in `--smoke-test` mode, and verified isolated `LOCALAPPDATA` database creation, SQLite integrity, and required tables. **Manual interactive testing on an end-user Windows machine is still pending.** `Homing.exe` is **unsigned**, and Windows Application Control (`WinError 4551`) may block unsigned executables on protected systems; do **not** disable Windows security protections to run unsigned binaries.
 
 ---
 
@@ -75,13 +75,13 @@ A local-first Windows desktop utility built with Python 3.11, PySide6, and SQLit
 
 ## Running Tests
 
-Run the full automated regression suite (`57` tests across 10 test modules) using `unittest`:
+Run the full automated regression suite (`69` tests across 10 test modules — `68` passed, `1` skipped when Windows does not grant symlink creation privilege `WinError 1314`) using `unittest`:
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -v
 ```
 
-> **Note**: `test_scanner.py` and `test_planner.py` perform read-only scans of the current user's `Downloads` folder on import without moving, modifying, or deleting any files. All filesystem mutation, database, packaging, and Stage 2 tests run exclusively inside isolated temporary directories.
+> **Note**: All unit tests — including filesystem mutation, scanner, planner, database, packaging, and Stage 2 suites — run exclusively inside isolated temporary directories and do not access your real `Downloads` or `Desktop` folders.
 
 ---
 
@@ -96,7 +96,7 @@ Run the full automated regression suite (`57` tests across 10 test modules) usin
 
 ## Important Limitations
 
-- **Compiled EXE Execution Status**: Live execution of the PyInstaller-packaged `Homing.exe` has **not** been runtime-verified due to Windows Application Control blocking unsigned binaries (`WinError 4551`) on the build machine.
+- **Experimental Compiled EXE Execution Status**: Windows GitHub Actions CI (run `48154903055`) built the PyInstaller `--onedir` package and verified frozen `Homing.exe` startup (`--smoke-test`) with isolated `LOCALAPPDATA` database creation, SQLite integrity, and required tables. However, **manual interactive testing on an end-user Windows machine is still pending**, and `Homing.exe` is **unsigned** (Windows Application Control / Smart App Control, e.g. `WinError 4551`, may block unsigned binaries; never disable Windows security protections).
 - **Read-Only Inspection Scopes**: Duplicate Finder (copy marking only) and Empty Folder Analyzer are strictly read-only in `0.5.0` and do not delete files or folders.
 - **Undo Limitations**: Undo verifies file integrity and destination safety before restoring. If an organised file was externally modified (size, SHA-256, or timestamp change), deleted, moved elsewhere, or collides with another file at its original path, Undo refuses silent overwrite and reports the issue cleanly (ambiguous recovery items are surfaced for explicit manual resolution).
 
