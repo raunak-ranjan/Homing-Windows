@@ -2,6 +2,7 @@
 import ctypes
 import sys
 
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 from ui.dashboard import APP_VERSION, HomingDashboard
 from ui.icons import get_app_icon
@@ -23,9 +24,12 @@ def _configure_windows_identity() -> None:
 
 
 def main():
+    smoke_test = "--smoke-test" in sys.argv[1:]
+    qt_args = [arg for arg in sys.argv if arg != "--smoke-test"]
+
     _configure_windows_identity()
 
-    app = QApplication(sys.argv)
+    app = QApplication(qt_args)
     app.setOrganizationName("Homing")
     app.setApplicationName("Homing")
     app.setApplicationDisplayName("Homing")
@@ -33,6 +37,17 @@ def main():
     app.setWindowIcon(get_app_icon())
 
     window = HomingDashboard()
+    if smoke_test:
+        if not window.db_available:
+            print("Smoke test failed: database was not initialized.", file=sys.stderr)
+            sys.exit(2)
+        QTimer.singleShot(150, app.quit)
+        exit_code = app.exec()
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+        sys.exit(exit_code)
+
     window.show()
 
     sys.exit(app.exec())
