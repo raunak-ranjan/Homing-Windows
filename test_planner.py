@@ -1,45 +1,72 @@
+"""Isolated unit tests for core.planner."""
 
 from pathlib import Path
+import tempfile
+import unittest
 
+from core.planner import create_organization_plan, is_sensitive_file
 from core.scanner import scan_folder
-from core.planner import create_organization_plan
 
 
-downloads = Path.home() / "Downloads"
+class TestPlanner(unittest.TestCase):
+    """Verify organization planning in isolated temporary directories."""
 
-print("\n========== HOMING ORGANIZATION PLANNER ==========")
+    def test_plan_assigns_categories_skips_sensitive_and_handles_collisions(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp) / "workspace"
+            workspace.mkdir()
 
-report = scan_folder(str(downloads))
+            (workspace / "invoice.pdf").write_bytes(b"new-pdf")
+            (workspace / "avatar.png").write_bytes(b"png-bytes")
+            (workspace / "song.aac").write_bytes(b"aac-bytes")
+            (workspace / "unknown.dat").write_bytes(b"bin-bytes")
+            (workspace / "secrets.env").write_bytes(b"SECRET=1")
+            (workspace / "my_recovery code.txt").write_bytes(b"code")
+            (workspace / "cert.pem").write_bytes(b"key")
 
-plan = create_organization_plan(report)
+            docs_dir = workspace / "Documents"
+            docs_dir.mkdir()
+            existing = docs_dir / "invoice.pdf"
+            existing.write_bytes(b"existing-pdf")
 
-print(f"\nFiles scanned: {report.total_files}")
-print(f"Files ready to organise: {plan.total_files}")
-print(f"Files skipped: {len(plan.skipped)}")
+            report = scan_folder(str(workspace))
+            self.assertTrue(Path(report.folder).is_relative_to(Path(tmp).resolve()))
 
-print("\n========== PROPOSED FOLDERS ==========")
+            plan = create_organization_plan(report)
 
-for category, count in sorted(plan.category_counts.items()):
-    print(f"{category}: {count} files")
+            self.assertEqual(plan.total_files, 4)
+            self.assertEqual(len(plan.skipped), 3)
+            self.assertEqual(
+                plan.category_counts,
+                {
+                    "Documents": 1,
+                    "Images": 1,
+                    "Audio": 1,
+                    "Others": 1,
+                },
+            )
 
-print("\n========== MOVE PREVIEW ==========")
+            by_name = {move.filename: move for move in plan.moves}
+            self.assertEqual(set(by_name.keys()), {"invoice.pdf", "avatar.png", "song.aac", "unknown.dat"})
+            self.assertTrue(by_name["invoice.pdf"].destination.endswith("invoice (1).pdf"))
+            self.assertEqual(by_name["avatar.png"].category, "Images")
+            self.assertEqual(by_name["song.aac"].category, "Audio")
+            self.assertEqual(by_name["unknown.dat"].category, "Others")
+            for move in plan.moves:
+                self.assertEqual(move.status, "Ready for review")
 
-for move in plan.moves[:20]:
+            # Planning must be strictly non-destructive
+            self.assertTrue((workspace / "invoice.pdf").is_file())
+            self.assertEqual(existing.read_bytes(), b"existing-pdf")
+            self.assertFalse((workspace / "Images").exists())
 
-    print(f"\nFile: {move.filename}")
-    print(f"Category: {move.category}")
-    print(f"From: {move.source}")
-    print(f"To: {move.destination}")
-    print(f"Status: {move.status}")
+    def test_is_sensitive_file_detection(self) -> None:
+        self.assertTrue(is_sensitive_file(Path("wallet.pem")))
+        self.assertTrue(is_sensitive_file(Path("service_api_token.json")))
+        self.assertTrue(is_sensitive_file(Path("secrets.env")))
+        self.assertTrue(is_sensitive_file(Path("id_rsa")))
+        self.assertFalse(is_sensitive_file(Path("semester_notes.pdf")))
 
-print("\n========== SAFETY CHECK ==========")
 
-print("Plan generated successfully.")
-print("No files were moved.")
-print("No folders were created.")
-print("No files were deleted or modified.")
-print("\n========== PROTECTED / SKIPPED FILES ==========")
-
-for item in plan.skipped:
-    print(item)
-print("\n========== PLANNING COMPLETE ==========")
+if __name__ == "__main__":
+    unittest.main()

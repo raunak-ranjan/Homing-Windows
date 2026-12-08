@@ -1,4 +1,5 @@
 
+import os
 from pathlib import Path, PurePosixPath
 from dataclasses import dataclass, field
 from collections import Counter
@@ -114,6 +115,15 @@ def explain_base_category(filename: str, extension: str, category: str) -> str:
     return f"Extension {ext_label} -> {category}"
 
 
+def _normalize_override_path_key(path: Path | str) -> str:
+    """Normalize a file path for consistent override lookup across short/long paths."""
+    try:
+        resolved = Path(path).expanduser().resolve(strict=False)
+    except (OSError, RuntimeError):
+        resolved = Path(os.path.abspath(str(path)))
+    return os.path.normcase(str(resolved)).casefold()
+
+
 def create_organization_plan(
     report,
     *,
@@ -132,7 +142,7 @@ def create_organization_plan(
     normalized_overrides: dict[str, str] = {}
     if category_overrides:
         for raw_src, raw_cat in category_overrides.items():
-            normalized_overrides[str(raw_src).casefold()] = raw_cat
+            normalized_overrides[_normalize_override_path_key(raw_src)] = raw_cat
 
     active_rules = [rule for rule in (rules or []) if getattr(rule, "enabled", True)]
 
@@ -164,7 +174,7 @@ def create_organization_plan(
         matched_rule_name: str | None = None
         conflicting_rules: list[str] = []
 
-        override_cat = normalized_overrides.get(str(source).casefold())
+        override_cat = normalized_overrides.get(_normalize_override_path_key(source))
         if override_cat is not None:
             try:
                 target_category = validate_target_category(override_cat)

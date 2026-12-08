@@ -1,11 +1,14 @@
 """Isolated safety and integration tests for Homing's file organisation engine."""
 
 from contextlib import closing
+import ctypes
 import errno
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -553,7 +556,7 @@ class TestOrganizer(unittest.TestCase):
 
         def fake_rename(self_path: Path, target: Path):
             # Force EXDEV on source -> candidate, allow .homing_tmp_* -> candidate
-            if self_path == src:
+            if self_path.resolve(strict=False) == src.resolve(strict=False):
                 raise OSError(errno.EXDEV, "Invalid cross-device link")
             if self_path.name.startswith(".homing_tmp_"):
                 seen_temps.append(self_path.name)
@@ -588,7 +591,7 @@ class TestOrganizer(unittest.TestCase):
         orig_rename = Path.rename
 
         def force_exdev(self_path: Path, target: Path):
-            if self_path == src:
+            if self_path.resolve(strict=False) == src.resolve(strict=False):
                 raise OSError(errno.EXDEV, "Invalid cross-device link")
             return orig_rename(self_path, target)
 
@@ -781,7 +784,7 @@ class TestOrganizer(unittest.TestCase):
         orig_reparse_check = __import__("core.organizer", fromlist=["_is_symlink_or_reparse_point"])._is_symlink_or_reparse_point
 
         def fake_reparse(path: Path) -> bool:
-            if path == reparse_src:
+            if path.resolve(strict=False) == reparse_src.resolve(strict=False):
                 return True
             return orig_reparse_check(path)
 
@@ -814,6 +817,344 @@ class TestOrganizer(unittest.TestCase):
         self.assertEqual(plan.total_files, 2)
         self.assertEqual(len(plan.skipped), 1)
         self.assertTrue((self.root / "Nested" / "ignore_me.txt").is_file())
+
+    def _create_short_path_workspace(self, name: str = "very_long_windows_workspace_name") -> tuple[Path, str]:
+        if os.name != "nt":
+            self.skipTest("Windows-only 8.3 short path test")
+        long_dir = (Path(self._temp_dir.name) / name)
+        long_dir.mkdir(parents=True, exist_ok=True)
+        long_dir = long_dir.resolve()
+        buf = ctypes.create_unicode_buffer(1024)
+        rc = ctypes.windll.kernel32.GetShortPathNameW(str(long_dir), buf, len(buf))
+        short_path = buf.value if rc > 0 else ""
+        if not short_path or short_path.casefold() == str(long_dir).casefold():
+            self.skipTest("8.3 short-name generation is unavailable on this volume")
+        return long_dir, short_path
+
+    @unittest.skipUnless(os.name == "nt", "Windows-only 8.3 short path test")
+    def test_18_windows_short_path_scan_organize_and_undo(self) -> None:
+        long_root, short_root = self._create_short_path_workspace()
+        (long_root / "doc.pdf").write_bytes(b"pdf-bytes")
+        (long_root / "pic.png").write_bytes(b"png-bytes")
+
+        report = scan_folder(short_root)
+        plan = create_organization_plan(report)
+        self.assertEqual(plan.total_files, 2)
+
+        org = execute_organization_plan(
+            plan.moves, folder=short_root, db_path=self.db_path
+        )
+        self.assertEqual(org.status, "COMPLETED")
+        self.assertEqual(org.successful_files, 2)
+        self.assertTrue((long_root / "Documents" / "doc.pdf").is_file())
+        self.assertTrue((long_root / "Images" / "pic.png").is_file())
+
+        undo_res = undo_transaction(org.transaction_id, db_path=self.db_path)
+        self.assertEqual(undo_res.status, "COMPLETED")
+        self.assertEqual(undo_res.successful_files, 2)
+        self.assertTrue((long_root / "doc.pdf").is_file())
+        self.assertTrue((long_root / "pic.png").is_file())
+
+    @unittest.skipUnless(os.name == "nt", "Windows-only 8.3 short path test")
+    def test_19_windows_short_path_category_override(self) -> None:
+        long_root, short_root = self._create_short_path_workspace("short_override_workspace_dir")
+        shot_long = long_root / "Screenshot 2026.png"
+        shot_long.write_bytes(b"png-shot")
+        shot_short = str(Path(short_root) / "Screenshot 2026.png")
+
+        report = scan_folder(short_root)
+        plan = create_organization_plan(
+            report,
+            category_overrides={shot_short: "Work/Captures"},
+        )
+        self.assertEqual(len(plan.moves), 1)
+        self.assertEqual(plan.moves[0].category, "Work/Captures")
+
+        org = execute_organization_plan(
+            plan.moves, folder=short_root, db_path=self.db_path
+        )
+        self.assertEqual(org.status, "COMPLETED")
+        self.assertTrue((long_root / "Work" / "Captures" / "Screenshot 2026.png").is_file())
+
+        undo_res = undo_transaction(org.transaction_id, db_path=self.db_path)
+        self.assertEqual(undo_res.status, "COMPLETED")
+        self.assertTrue(shot_long.is_file())
+
+    @unittest.skipUnless(os.name == "nt", "Windows-only 8.3 short path security test")
+    def test_20_windows_short_path_traversal_outside_junction_and_api_failure(self) -> None:
+        from core.organizer import _validate_within_root
+
+        long_root, short_root = self._create_short_path_workspace("short_security_workspace_dir")
+        inside = long_root / "safe_file.txt"
+        inside.write_bytes(b"safe")
+        outside = Path(self._temp_dir.name).resolve() / "outside_secret.txt"
+        outside.write_bytes(b"outside")
+
+        # Create a real directory junction inside root pointing to an inner directory
+        real_inner = long_root / "RealInner"
+        real_inner.mkdir()
+        junc_dir = long_root / "JunctionLink"
+        mklink = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(junc_dir), str(real_inner)],
+            capture_output=True,
+            text=True,
+        )
+        if mklink.returncode != 0:
+            self.skipTest(f"Unable to create directory junction: {mklink.stderr.strip()}")
+        (real_inner / "linked.txt").write_bytes(b"via-junction")
+
+        moves = [
+            PlannedMove(
+                filename="safe_file.txt",
+                source=str(inside),
+                destination=str(Path(short_root) / ".." / "escaped.txt"),
+                category="Documents",
+                status="Ready for review",
+            ),
+            PlannedMove(
+                filename="outside_secret.txt",
+                source=str(outside),
+                destination=str(Path(short_root) / "Documents" / "outside_secret.txt"),
+                category="Documents",
+                status="Ready for review",
+            ),
+            PlannedMove(
+                filename="linked.txt",
+                source=str(Path(short_root) / "JunctionLink" / "linked.txt"),
+                destination=str(Path(short_root) / "Documents" / "linked.txt"),
+                category="Documents",
+                status="Ready for review",
+            ),
+            PlannedMove(
+                filename="safe_file.txt",
+                source=str(inside),
+                destination=str(Path(short_root) / "JunctionLink" / "safe_file.txt"),
+                category="JunctionLink",
+                status="Ready for review",
+            ),
+        ]
+
+        res = execute_organization_plan(moves, folder=short_root, db_path=self.db_path)
+        self.assertEqual(res.status, "FAILED")
+        self.assertEqual(res.successful_files, 0)
+        for item in res.items:
+            self.assertIn("escapes", (item.error or "").lower())
+        self.assertTrue(inside.is_file())
+        self.assertTrue(outside.is_file())
+        self.assertFalse((long_root.parent / "escaped.txt").exists())
+
+        # Failed GetLongPathNameW normalization must fail closed (never allow move)
+        class _FailingKernel32:
+            class _Fn:
+                argtypes = None
+                restype = None
+
+                def __call__(self, *args):
+                    return 0
+
+            GetLongPathNameW = _Fn()
+
+        with patch("core.organizer.ctypes.WinDLL", return_value=_FailingKernel32()):
+            self.assertFalse(_validate_within_root(inside, Path(short_root)))
+
+    @unittest.skipUnless(os.name == "nt", "Windows-only path casing test")
+    def test_21_windows_mixed_drive_and_directory_casing(self) -> None:
+        self._make_file("mixed_case.pdf", b"case-data")
+        resolved_root = str(self.root.resolve())
+        drive, rest = os.path.splitdrive(resolved_root)
+        mixed_root = drive.lower() + rest.swapcase()
+
+        report = scan_folder(str(self.root))
+        plan = create_organization_plan(
+            report,
+            category_overrides={
+                str(Path(mixed_root) / "mixed_case.pdf"): "Custom/CaseTest"
+            },
+        )
+        self.assertEqual(plan.moves[0].category, "Custom/CaseTest")
+
+        org = execute_organization_plan(
+            plan.moves, folder=mixed_root, db_path=self.db_path
+        )
+        self.assertEqual(org.status, "COMPLETED")
+        self.assertTrue((self.root / "Custom" / "CaseTest" / "mixed_case.pdf").is_file())
+
+        undo_res = undo_transaction(org.transaction_id, db_path=self.db_path)
+        self.assertEqual(undo_res.status, "COMPLETED")
+        self.assertTrue((self.root / "mixed_case.pdf").is_file())
+
+    def test_22_non_windows_abspath_fallback_preserves_containment(self) -> None:
+        from core.organizer import _abspath_long_no_follow, _validate_within_root
+
+        inside = self._make_file("posix_like.txt", b"ok")
+        outside = Path(self._temp_dir.name) / "outside_posix.txt"
+        outside.write_bytes(b"no")
+
+        with patch("core.organizer.sys.platform", "linux"):
+            self.assertEqual(_abspath_long_no_follow(inside), Path(os.path.abspath(str(inside))))
+            self.assertTrue(_validate_within_root(inside.resolve(), self.root.resolve()))
+            self.assertFalse(_validate_within_root(outside.resolve(), self.root.resolve()))
+            self.assertFalse(_validate_within_root(self.root / ".." / "escape.txt", self.root))
+
+    @unittest.skipUnless(os.name == "nt", "Windows-only directory junction test")
+    def test_23_ancestor_junction_allowed_while_internal_outside_and_root_junctions_blocked(self) -> None:
+        from core.organizer import _validate_within_root
+
+        base = Path(self._temp_dir.name).resolve()
+        real_base = base / "real_base"
+        real_workspace = real_base / "ApprovedWorkspace"
+        real_workspace.mkdir(parents=True)
+        real_outside = base / "real_outside"
+        real_outside.mkdir()
+
+        alias_parent = base / "alias_parent"
+        mklink_parent = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(alias_parent), str(real_base)],
+            capture_output=True,
+            text=True,
+        )
+        if mklink_parent.returncode != 0:
+            self.skipTest(f"Unable to create ancestor junction: {mklink_parent.stderr.strip()}")
+
+        alias_root = alias_parent / "ApprovedWorkspace"
+        doc = real_workspace / "doc.pdf"
+        doc.write_bytes(b"pdf-payload")
+        shot = real_workspace / "Screenshot 2026.png"
+        shot.write_bytes(b"png-payload")
+
+        # 1. Legitimate scan/plan/organize/undo when approved root is beneath an ancestor junction
+        report = scan_folder(str(alias_root))
+        plan = create_organization_plan(
+            report,
+            category_overrides={str(alias_root / "Screenshot 2026.png"): "Work/Captures"},
+        )
+        self.assertEqual(plan.total_files, 2)
+        by_name = {m.filename: m for m in plan.moves}
+        self.assertEqual(by_name["Screenshot 2026.png"].category, "Work/Captures")
+
+        org = execute_organization_plan(
+            plan.moves, folder=str(alias_root), db_path=self.db_path
+        )
+        self.assertEqual(org.status, "COMPLETED")
+        self.assertEqual(org.successful_files, 2)
+        self.assertTrue((real_workspace / "Documents" / "doc.pdf").is_file())
+        self.assertTrue((real_workspace / "Work" / "Captures" / "Screenshot 2026.png").is_file())
+
+        undo_res = undo_transaction(org.transaction_id, db_path=self.db_path)
+        self.assertEqual(undo_res.status, "COMPLETED")
+        self.assertTrue(doc.is_file())
+        self.assertTrue(shot.is_file())
+
+        # 2. Internal junction (inside ApprovedWorkspace -> inner dir) must still be blocked
+        inner_target = real_workspace / "InnerTarget"
+        inner_target.mkdir()
+        (inner_target / "inner.txt").write_bytes(b"inner")
+        internal_junc = real_workspace / "InternalJunc"
+        mklink_inner = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(internal_junc), str(inner_target)],
+            capture_output=True,
+            text=True,
+        )
+        if mklink_inner.returncode != 0:
+            self.skipTest(f"Unable to create internal junction: {mklink_inner.stderr.strip()}")
+
+        # 3. Outside-root junction (inside ApprovedWorkspace -> real_outside) must be blocked
+        outside_secret = real_outside / "secret.txt"
+        outside_secret.write_bytes(b"top-secret")
+        outside_junc = real_workspace / "OutsideJunc"
+        mklink_out = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(outside_junc), str(real_outside)],
+            capture_output=True,
+            text=True,
+        )
+        if mklink_out.returncode != 0:
+            self.skipTest(f"Unable to create outside-root junction: {mklink_out.stderr.strip()}")
+
+        # Verify containment helper rejects every unsafe path even under ancestor junction
+        self.assertFalse(_validate_within_root(alias_root / "InternalJunc" / "inner.txt", alias_root))
+        self.assertFalse(_validate_within_root(real_workspace / "InternalJunc" / "inner.txt", alias_root))
+        self.assertFalse(_validate_within_root(alias_root / "OutsideJunc" / "secret.txt", alias_root))
+        self.assertFalse(_validate_within_root(real_workspace / "OutsideJunc" / "secret.txt", alias_root))
+        self.assertFalse(_validate_within_root(outside_secret, alias_root))
+        self.assertFalse(_validate_within_root(alias_root / ".." / "escape.txt", alias_root))
+        self.assertFalse(_validate_within_root(real_workspace / ".." / "escape.txt", alias_root))
+        # Junction itself as approved root must remain rejected
+        self.assertFalse(_validate_within_root(alias_parent / "ApprovedWorkspace" / "doc.pdf", alias_parent))
+        # Path routed through external alias junction when root is direct real_workspace must be rejected
+        self.assertFalse(_validate_within_root(alias_root / "doc.pdf", real_workspace))
+
+        unsafe_moves = [
+            PlannedMove(
+                filename="inner.txt",
+                source=str(real_workspace / "InternalJunc" / "inner.txt"),
+                destination=str(real_workspace / "Documents" / "inner.txt"),
+                category="Documents",
+                status="Ready for review",
+            ),
+            PlannedMove(
+                filename="secret.txt",
+                source=str(alias_root / "OutsideJunc" / "secret.txt"),
+                destination=str(alias_root / "Documents" / "secret.txt"),
+                category="Documents",
+                status="Ready for review",
+            ),
+            PlannedMove(
+                filename="doc.pdf",
+                source=str(doc),
+                destination=str(alias_root / ".." / "escaped.pdf"),
+                category="Documents",
+                status="Ready for review",
+            ),
+        ]
+        blocked = execute_organization_plan(unsafe_moves, folder=str(alias_root), db_path=self.db_path)
+        self.assertEqual(blocked.status, "FAILED")
+        self.assertEqual(blocked.successful_files, 0)
+        for outcome in blocked.items:
+            self.assertIn("escapes", (outcome.error or "").lower())
+        self.assertTrue(doc.is_file())
+        self.assertTrue(outside_secret.is_file())
+        self.assertFalse((real_base / "escaped.pdf").exists())
+        self.assertFalse((alias_parent / "escaped.pdf").exists())
+
+    def test_24_ancestor_symlink_allowed_while_internal_and_outside_symlinks_blocked(self) -> None:
+        from core.organizer import _validate_within_root
+
+        base = Path(self._temp_dir.name).resolve()
+        real_base = base / "sym_real_base"
+        real_workspace = real_base / "ApprovedWorkspace"
+        real_workspace.mkdir(parents=True)
+        real_outside = base / "sym_real_outside"
+        real_outside.mkdir()
+
+        alias_parent = base / "sym_alias_parent"
+        try:
+            alias_parent.symlink_to(real_base, target_is_directory=True)
+        except OSError as exc:
+            self.skipTest(f"Directory symlinks unavailable in current environment: {exc}")
+
+        alias_root = alias_parent / "ApprovedWorkspace"
+        sample = real_workspace / "note.txt"
+        sample.write_bytes(b"hello")
+
+        report = scan_folder(str(alias_root))
+        plan = create_organization_plan(report)
+        org = execute_organization_plan(plan.moves, folder=str(alias_root), db_path=self.db_path)
+        self.assertEqual(org.status, "COMPLETED")
+        undo_res = undo_transaction(org.transaction_id, db_path=self.db_path)
+        self.assertEqual(undo_res.status, "COMPLETED")
+
+        inner_target = real_workspace / "InnerDir"
+        inner_target.mkdir()
+        (inner_target / "inner.txt").write_bytes(b"inner")
+        (real_workspace / "InternalSym").symlink_to(inner_target, target_is_directory=True)
+        (real_outside / "secret.txt").write_bytes(b"secret")
+        (real_workspace / "OutsideSym").symlink_to(real_outside, target_is_directory=True)
+
+        self.assertFalse(_validate_within_root(real_workspace / "InternalSym" / "inner.txt", alias_root))
+        self.assertFalse(_validate_within_root(real_workspace / "OutsideSym" / "secret.txt", alias_root))
+        self.assertFalse(_validate_within_root(real_outside / "secret.txt", alias_root))
+        self.assertFalse(_validate_within_root(alias_root / ".." / "escape.txt", alias_root))
+        self.assertFalse(_validate_within_root(alias_root / "note.txt", alias_parent))
 
 
 if __name__ == "__main__":

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import ctypes
 import errno
 import hashlib
 import os
 from pathlib import Path
 import shutil
 import stat
+import sys
 from typing import Any, Callable, Sequence
 import uuid
 
@@ -102,6 +104,47 @@ def _is_symlink_or_reparse_point(path: Path) -> bool:
     return False
 
 
+def _abspath_long_no_follow(path: Path) -> Path:
+    """Return an absolute path with Windows 8.3 short segments expanded without following links."""
+    abs_path = Path(os.path.abspath(str(path)))
+    if sys.platform != "win32":
+        return abs_path
+
+    # Walk up to the deepest existing entry (lexists preserves symlinks/junctions)
+    # so trailing not-yet-created subdirectories are kept intact while existing
+    # 8.3 short segments are normalized to their long names.
+    tail: list[str] = []
+    current = abs_path
+    while not os.path.lexists(current) and current != current.parent:
+        tail.append(current.name)
+        current = current.parent
+
+    if not os.path.lexists(current):
+        return abs_path
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetLongPathNameW.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+    ]
+    kernel32.GetLongPathNameW.restype = ctypes.c_uint32
+
+    buf_size = max(1024, len(str(current)) + 256)
+    buf = ctypes.create_unicode_buffer(buf_size)
+    rc = kernel32.GetLongPathNameW(str(current), buf, buf_size)
+    if rc >= buf_size:
+        buf = ctypes.create_unicode_buffer(rc + 1)
+        rc = kernel32.GetLongPathNameW(str(current), buf, rc + 1)
+    if rc == 0:
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    normalized = Path(buf.value)
+    for part in reversed(tail):
+        normalized = normalized / part
+    return normalized
+
+
 def _validate_within_root(
     target: Path,
     root: Path,
@@ -110,26 +153,42 @@ def _validate_within_root(
 ) -> bool:
     """Ensure target stays inside root without traversal or reparse-point escape."""
     try:
-        root_abs = Path(os.path.abspath(str(root)))
-        target_abs = Path(os.path.abspath(str(target)))
+        root_abs = _abspath_long_no_follow(root)
+        target_abs = _abspath_long_no_follow(target)
 
-        if not target_abs.is_relative_to(root_abs):
-            return False
-        if not allow_root and target_abs == root_abs:
-            return False
-
-        # Check root and every existing segment between root and target
+        # The approved root itself must never be a symlink or reparse point.
         if _is_symlink_or_reparse_point(root_abs):
             return False
 
-        rel = target_abs.relative_to(root_abs)
-        current = root_abs
+        root_resolved = root_abs.resolve(strict=False)
+        if _is_symlink_or_reparse_point(root_resolved):
+            return False
+
+        if target_abs.is_relative_to(root_abs):
+            base_root = root_abs
+        elif (
+            os.path.lexists(root_abs)
+            and root_resolved != root_abs
+            and target_abs.is_relative_to(root_resolved)
+        ):
+            # Allow paths already canonicalized past an ancestor symlink/junction
+            # above root (e.g., from scan_folder().resolve()), while still checking
+            # every segment inside root_resolved for internal reparse points.
+            base_root = root_resolved
+        else:
+            return False
+
+        if not allow_root and target_abs == base_root:
+            return False
+
+        # Check every existing segment inside the approved root for symlinks/reparse points.
+        rel = target_abs.relative_to(base_root)
+        current = base_root
         for part in rel.parts:
             current = current / part
-            if current.exists() and _is_symlink_or_reparse_point(current):
+            if os.path.lexists(current) and _is_symlink_or_reparse_point(current):
                 return False
 
-        root_resolved = root_abs.resolve(strict=False)
         target_resolved = target_abs.resolve(strict=False)
         if not target_resolved.is_relative_to(root_resolved):
             return False

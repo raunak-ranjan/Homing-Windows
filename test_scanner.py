@@ -1,74 +1,85 @@
+"""Isolated unit tests for core.scanner."""
 
 from pathlib import Path
-from core.scanner import scan_folder, format_size
+import tempfile
+import unittest
 
-downloads = Path.home() / "Downloads"
+from core.scanner import format_size, scan_folder
 
-print("\n========== HOMING SCANNER ==========")
 
-report = scan_folder(str(downloads))
+class TestScanner(unittest.TestCase):
+    """Verify folder scanning without accessing real user directories."""
 
-print(f"\nFolder: {report.folder}")
-print(f"Total files: {report.total_files}")
-print(f"Total storage: {format_size(report.total_size)}")
+    def test_scan_folder_categorizes_and_skips_subdirectories_and_symlinks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp) / "workspace"
+            workspace.mkdir()
 
-print("\n========== CATEGORY BREAKDOWN ==========")
+            samples = {
+                "photo.jpg": b"jpg",
+                "clip.mp4": b"mp4",
+                "song.mp3": b"mp3",
+                "report.pdf": b"pdf",
+                "bundle.zip": b"zip",
+                "setup.exe": b"exe",
+                "script.py": b"py",
+                "notes.xyz": b"xyz",
+            }
+            for name, payload in samples.items():
+                (workspace / name).write_bytes(payload)
 
-for category, count in sorted(report.categories.items()):
-    print(f"{category}: {count}")
+            nested = workspace / "Subfolder"
+            nested.mkdir()
+            (nested / "nested.txt").write_bytes(b"ignore-me")
 
-print("\n========== FILE PREVIEW ==========")
+            symlink_path = workspace / "alias.txt"
+            try:
+                symlink_path.symlink_to(workspace / "report.pdf")
+            except OSError:
+                pass
 
-for file in report.files[:15]:
-    print(
-        f"{file.name:<35} "
-        f"{file.category:<12} "
-        f"{format_size(file.size)}"
-    )
+            report = scan_folder(str(workspace))
 
-if report.errors:
-    print("\n========== ERRORS ==========")
-    for error in report.errors:
-        print(error)
+            self.assertEqual(Path(report.folder), workspace.resolve())
+            self.assertTrue(Path(report.folder).is_relative_to(Path(tmp).resolve()))
+            self.assertEqual(report.total_files, len(samples))
+            self.assertEqual(report.total_size, sum(len(v) for v in samples.values()))
+            self.assertEqual(report.errors, [])
+            self.assertEqual(
+                report.categories,
+                {
+                    "Images": 1,
+                    "Videos": 1,
+                    "Audio": 1,
+                    "Documents": 1,
+                    "Archives": 1,
+                    "Installers": 1,
+                    "Code": 1,
+                    "Others": 1,
+                },
+            )
+            names = [f.name for f in report.files]
+            self.assertEqual(names, sorted(samples.keys(), key=str.lower))
+            self.assertNotIn("nested.txt", names)
+            self.assertNotIn("alias.txt", names)
 
-print("\n========== SCAN COMPLETE ==========")
-print("No files were moved, deleted or modified.")
+    def test_scan_folder_rejects_missing_or_non_directory_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "does_not_exist"
+            with self.assertRaises(FileNotFoundError):
+                scan_folder(str(missing))
 
-from pathlib import Path
-from core.scanner import scan_folder, format_size
+            regular_file = Path(tmp) / "file.txt"
+            regular_file.write_bytes(b"data")
+            with self.assertRaises(NotADirectoryError):
+                scan_folder(str(regular_file))
 
-downloads = Path.home() / "Downloads"
+    def test_format_size_units(self) -> None:
+        self.assertEqual(format_size(0), "0.00 B")
+        self.assertEqual(format_size(512), "512.00 B")
+        self.assertEqual(format_size(1024), "1.00 KB")
+        self.assertEqual(format_size(1024 * 1024), "1.00 MB")
 
-print("\n========== HOMING SCANNER ==========")
 
-try:
-    report = scan_folder(str(downloads))
-
-    print(f"\nFolder: {report.folder}")
-    print(f"Total files: {report.total_files}")
-    print(f"Total storage: {format_size(report.total_size)}")
-
-    print("\n========== CATEGORY BREAKDOWN ==========")
-
-    for category, count in sorted(report.categories.items()):
-        print(f"{category}: {count}")
-
-    print("\n========== FILE PREVIEW ==========")
-
-    for file in report.files[:15]:
-        print(
-            f"{file.name:<35} "
-            f"{file.category:<12} "
-            f"{format_size(file.size)}"
-        )
-
-    if report.errors:
-        print("\n========== ERRORS ==========")
-        for error in report.errors:
-            print(error)
-
-    print("\n========== SCAN COMPLETE ==========")
-    print("No files were moved, deleted or modified.")
-
-except Exception as error:
-    print(f"\nScanner error: {error}")
+if __name__ == "__main__":
+    unittest.main()
