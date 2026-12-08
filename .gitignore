@@ -1,0 +1,45 @@
+# Python environments
+.venv/
+venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local databases
+database/*.db
+database/*.sqlite
+database/*.sqlite3
+
+# Logs
+*.log
+
+# Secrets
+.env
+.env.*
+
+# Build files
+build/
+dist/
+*.spec
+!Homing.spec
+
+# Portable release binaries & archives (keep release/docs/ trackable)
+release/*.zip
+release/Homing-v*-Portable-*/
+
+# IDE files
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini

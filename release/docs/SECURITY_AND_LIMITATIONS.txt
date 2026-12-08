@@ -1,0 +1,75 @@
+========================================================================
+HOMING 0.5.0 — SECURITY DISCLOSURES, SAFETY GUARANTEES & LIMITATIONS
+========================================================================
+
+1. EXPERIMENTAL RELEASE STATUS & LIVE RUNTIME DISCLOSURE
+--------------------------------------------------------
+This portable archive is distributed as an EXPERIMENTAL PORTABLE BUILD.
+
+* Source code verification: All 57 automated unit tests passed.
+* Package static verification: PE GUI subsystem, embedded manifest,
+  multi-resolution icon, required Qt DLLs/plugins, clean exclusion of
+  development databases/source/tests, and directory relocation checks
+  all passed.
+* Live frozen-EXE verification: NOT YET COMPLETED. Windows Application
+  Control on the build machine blocked launching the unsigned Homing.exe
+  (WinError 4551: An Application Control policy has blocked this file).
+
+Accordingly, live execution of this frozen EXE on an end-user machine
+has not been runtime-tested.
+
+
+2. UNSIGNED EXECUTABLE & WINDOWS SECURITY WARNINGS
+--------------------------------------------------
+* Homing.exe is currently UNSIGNED (no Authenticode publisher signature).
+* Depending on your Windows 10/11 security configuration, Windows
+  SmartScreen, Windows Defender Smart App Control, or enterprise WDAC /
+  AppLocker policies may warn or block execution of unsigned binaries.
+* IMPORTANT: Do NOT disable Smart App Control, WDAC, Windows Defender,
+  or other OS security protections to run this build. If your system
+  enforces signed-only execution policies, wait for a signed release or
+  test only in an authorized evaluation environment.
+
+
+3. PERMISSIONS & TELEMETRY DISCLOSURE
+-------------------------------------
+* No administrator rights required: Homing's manifest specifies
+  requestedExecutionLevel="asInvoker" (standard user permissions).
+* Local-only operation: Inspection of Homing's source code confirms
+  there is no telemetry, analytics, update-check network call, or cloud
+  file upload implemented. All scanning, hashing, planning, rule
+  evaluation, and SQLite persistence run locally on your machine.
+
+
+4. USER DATA & DATABASE SAFETY
+------------------------------
+* Database location (packaged EXE):
+    %LOCALAPPDATA%\Homing\homing.db
+* Sensitive file protection: Files matching protected extensions
+  (.pem, .key, .p12, .pfx, .kdbx, .env, .asc, .gpg), .env.* files,
+  sensitive filename patterns (passwords, credentials, recovery/backup
+  codes, API tokens/keys, SSH keys), and symlinks/reparse points are
+  excluded from organisation and duplicate scans.
+* Non-destructive defaults:
+  - Starting Homing never moves, renames, or deletes files automatically.
+  - Organisation requires explicit per-file/bulk selection AND modal
+    confirmation.
+  - Duplicate Finder is read-only (no automatic or built-in deletion).
+  - Empty Folder Analyzer is read-only (no automatic deletion).
+* Backup recommendation: Always create a copy of
+  %LOCALAPPDATA%\Homing\homing.db before upgrading or testing new builds.
+
+
+5. UNDO & RECOVERY LIMITATIONS
+------------------------------
+* Cross-volume moves use staged copying + SHA-256 verification before
+  publishing and removing the source.
+* Individual Undo and full-session Undo verify destination state before
+  restoring: if a moved file was deleted, moved externally, or modified
+  (size, SHA-256, or timestamp change) after Homing organised it, Undo
+  will refuse silent overwrite/restore unless explicitly confirmed, or
+  report the discrepancy cleanly.
+* Interrupted operations detected on startup are reconciled strictly;
+  ambiguous states are surfaced in Organisation & Undo -> Recovery for
+  explicit manual resolution rather than guessing.
+========================================================================

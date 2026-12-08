@@ -1,0 +1,7 @@
+cb12c02b1c9c71023cffa17aa6fdbec6eab9bfb947b3c57ae7fbce1a1bf7e3e2  Homing-v0.5.0-Portable-x64.zip
+ddf2693a66558248239bacdd8436e54cba066d493aa771d576c57d3d80fc96aa  Homing-v0.5.0-Portable-x64/Homing.exe
+ee727acdf78db82726f996f75978745e154bd817c34e9a980692dc2af934607c  Homing-v0.5.0-Portable-x64/README.txt
+e9286b5a13bc49f00fc7d823ac3048eda32ce8f9858c09910fca60cf314285a4  Homing-v0.5.0-Portable-x64/USER_GUIDE.pdf
+acb7d3448ba5938c2b99bea24f3b5bd3d7dc1cf972ecd7c20d45ed5670bd366c  Homing-v0.5.0-Portable-x64/RELEASE_NOTES.md
+5d0f880df502223a13c6008044fbf1627d710bd2e5dbeb4a3b6e09d06be8d39d  Homing-v0.5.0-Portable-x64/SECURITY_AND_LIMITATIONS.txt
+a9fa0cafc4bb42d025b7ef2aca1416bced611d3778e6888521c687bbc5f559e2  Homing-v0.5.0-Portable-x64/_internal/assets/icons/homing.ico
