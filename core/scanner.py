@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from collections import defaultdict
 import stat
+from typing import Callable
 
 
 # File categories and their extensions
@@ -65,6 +66,7 @@ class ScanReport:
     total_files: int
     total_size: int
     errors: list
+    cancelled: bool = False
 
 
 def _is_symlink_or_reparse_point(path: Path) -> bool:
@@ -110,7 +112,12 @@ def format_size(size: int) -> str:
     return f"{value:.2f} TB"
 
 
-def scan_folder(folder_path: str) -> ScanReport:
+def scan_folder(
+    folder_path: str,
+    *,
+    progress_callback: Callable[[int, int, str], None] | None = None,
+    cancel_check: Callable[[], bool] | None = None,
+) -> ScanReport:
     """
     Scan files directly inside a folder.
 
@@ -119,7 +126,7 @@ def scan_folder(folder_path: str) -> ScanReport:
     - Does not delete files.
     - Does not modify files.
     - Does not enter subdirectories.
-    - Skips symbolic links.
+    - Skips symbolic links and reparse points.
     """
 
     folder = Path(folder_path).expanduser()
@@ -128,6 +135,7 @@ def scan_folder(folder_path: str) -> ScanReport:
     errors = []
     category_counts = defaultdict(int)
     total_size = 0
+    cancelled = False
 
     if not folder.exists():
         raise FileNotFoundError(f"Folder not found: {folder}")
@@ -137,6 +145,9 @@ def scan_folder(folder_path: str) -> ScanReport:
 
     try:
         for item in folder.iterdir():
+            if cancel_check is not None and cancel_check():
+                cancelled = True
+                break
 
             try:
                 if _is_symlink_or_reparse_point(item) or not item.is_file():
@@ -163,6 +174,11 @@ def scan_folder(folder_path: str) -> ScanReport:
                 category_counts[category] += 1
                 total_size += stats.st_size
 
+                if progress_callback is not None and (
+                    len(scanned_files) == 1 or len(scanned_files) % 25 == 0
+                ):
+                    progress_callback(len(scanned_files), 0, item.name)
+
             except (OSError, PermissionError) as error:
                 errors.append(f"{item.name}: {error}")
 
@@ -179,5 +195,6 @@ def scan_folder(folder_path: str) -> ScanReport:
         categories=dict(category_counts),
         total_files=len(scanned_files),
         total_size=total_size,
-        errors=errors
+        errors=errors,
+        cancelled=cancelled,
     )

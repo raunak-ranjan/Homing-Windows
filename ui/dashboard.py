@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 import platform
+import threading
 
 from PySide6.QtCore import QSize, Qt, QThread, Signal, qVersion
 from PySide6.QtWidgets import (
@@ -95,24 +96,35 @@ _PAGE_ALIASES = {
 
 
 class _TaskWorker(QThread):
-    """Run batch organisation or undo operations without blocking the UI thread."""
+    """Run batch organisation, scanning, or undo operations without blocking the UI thread."""
 
     progress = Signal(int, int, str)
     succeeded = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, fn, *args, **kwargs):
+    def __init__(self, fn, *args, pass_cancel_check: bool = False, **kwargs):
         super().__init__()
         self._fn = fn
         self._args = args
+        self._pass_cancel_check = pass_cancel_check
+        self._cancel_event = threading.Event()
         self._kwargs = kwargs
+
+    def request_cancel(self) -> None:
+        self._cancel_event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set()
 
     def run(self):
         try:
+            call_kwargs = dict(self._kwargs)
+            if self._pass_cancel_check:
+                call_kwargs["cancel_check"] = self._cancel_event.is_set
             result = self._fn(
                 *self._args,
                 progress_callback=self._emit_progress,
-                **self._kwargs,
+                **call_kwargs,
             )
             self.succeeded.emit(result)
         except Exception as error:
@@ -573,9 +585,16 @@ class HomingDashboard(QMainWindow, Stage2PagesMixin):
         self.scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.scan_button.clicked.connect(self.scan_selected_folder)
 
+        self.cancel_scan_button = QPushButton("Cancel")
+        self.cancel_scan_button.setObjectName("secondary")
+        self.cancel_scan_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_scan_button.setVisible(False)
+        self.cancel_scan_button.clicked.connect(self.cancel_folder_scan)
+
         header.actions_layout.addWidget(folder_label)
         header.actions_layout.addWidget(self.folder_select)
         header.actions_layout.addWidget(self.scan_button)
+        header.actions_layout.addWidget(self.cancel_scan_button)
         layout.addWidget(header)
 
         # Scan location & last scan bar
@@ -1893,7 +1912,103 @@ class HomingDashboard(QMainWindow, Stage2PagesMixin):
         self.update_dashboard()
         self.refresh_preview()
 
+    @staticmethod
+    def _run_folder_scan_task(
+        folder: str,
+        *,
+        db_path: Path | None,
+        db_available: bool,
+        progress_callback=None,
+        cancel_check=None,
+    ) -> dict:
+        """Run folder scan, rule loading, planning, indexing, and DB logging off the UI thread."""
+        try:
+            report = scan_folder(
+                folder,
+                progress_callback=progress_callback,
+                cancel_check=cancel_check,
+            )
+            if report.cancelled or (cancel_check is not None and cancel_check()):
+                return {"cancelled": True, "folder": folder}
+
+            try:
+                if not db_available:
+                    initialize_database(db_path)
+                    db_available = True
+                active_rules = load_rules(enabled_only=True, db_path=db_path)
+            except Exception:
+                active_rules = []
+
+            plan = create_organization_plan(
+                report,
+                rules=active_rules,
+                category_overrides={},
+            )
+            search_index = SearchIndex.from_scan(report, plan)
+
+            details = (
+                f"{report.total_files} files detected "
+                f"({format_size(report.total_size)}), "
+                f"{plan.total_files} ready for review, "
+                f"{len(plan.skipped)} skipped."
+            )
+            if report.errors:
+                details += f" {len(report.errors)} item warning(s)."
+
+            if cancel_check is not None and cancel_check():
+                return {"cancelled": True, "folder": folder}
+
+            scan_id: int | None = None
+            try:
+                if not db_available:
+                    initialize_database(db_path)
+                    db_available = True
+                scan_id, _ = record_scan_with_event(
+                    folder=report.folder,
+                    total_files=report.total_files,
+                    total_size=report.total_size,
+                    ready_files=plan.total_files,
+                    skipped_files=len(plan.skipped),
+                    scan_status="COMPLETED",
+                    event_type="SCAN_COMPLETED",
+                    event_details=details,
+                    db_path=db_path,
+                )
+            except (DatabaseError, OSError, ValueError):
+                scan_id = None
+
+            return {
+                "cancelled": False,
+                "folder": report.folder,
+                "report": report,
+                "plan": plan,
+                "search_index": search_index,
+                "scan_id": scan_id,
+                "db_available": db_available,
+            }
+        except Exception as error:
+            try:
+                if not db_available:
+                    initialize_database(db_path)
+                record_scan_with_event(
+                    folder=folder,
+                    total_files=0,
+                    total_size=0,
+                    ready_files=0,
+                    skipped_files=0,
+                    scan_status="FAILED",
+                    event_type="SCAN_FAILED",
+                    event_details=str(error),
+                    db_path=db_path,
+                )
+            except (DatabaseError, OSError, ValueError):
+                pass
+            raise
+
     def scan_selected_folder(self, folder_override: str | None = None):
+        if self._active_worker is not None and self._active_worker.isRunning():
+            return
+
         if folder_override:
             folder = Path(folder_override)
         else:
@@ -1901,89 +2016,80 @@ class HomingDashboard(QMainWindow, Stage2PagesMixin):
             home = Path.home()
             folder = home / "Downloads" if folder_name == "Downloads" else home / "Desktop"
 
-        self.scan_button.setEnabled(False)
-        self.quick_scan_btn.setEnabled(False)
+        self._set_busy(True)
+        self.cancel_scan_button.setEnabled(True)
+        self.cancel_scan_button.setVisible(True)
         self.status_label.setText(f"Scanning {folder}...")
 
-        try:
-            QApplication.processEvents()
+        worker = _TaskWorker(
+            self._run_folder_scan_task,
+            str(folder),
+            db_path=self._db_path,
+            db_available=self.db_available,
+            pass_cancel_check=True,
+        )
+        self._active_worker = worker
+        worker.progress.connect(self._on_scan_progress)
+        worker.succeeded.connect(self._on_scan_succeeded)
+        worker.failed.connect(self._on_scan_failed)
+        worker.finished.connect(self._clear_active_worker)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
 
-            self.report = scan_folder(str(folder))
-            self._category_overrides.clear()
-            self._preview_checked_sources.clear()
-            self._last_org_result = None
+    def cancel_folder_scan(self):
+        if (
+            self._active_worker is not None
+            and self._active_worker.isRunning()
+            and getattr(self._active_worker, "_pass_cancel_check", False)
+        ):
+            self._active_worker.request_cancel()
+            self.cancel_scan_button.setEnabled(False)
+            self.status_label.setText("Cancelling scan...")
 
-            try:
-                active_rules = (
-                    load_rules(enabled_only=True, db_path=self._db_path)
-                    if self.db_available
-                    else []
-                )
-            except Exception:
-                active_rules = []
+    def _on_scan_progress(self, current: int, _total: int, filename: str):
+        if self._active_worker is not None and self._active_worker.is_cancelled():
+            return
+        self.status_label.setText(f"Scanning... {current} file(s) ({filename})")
 
-            self.plan = create_organization_plan(
-                self.report,
-                rules=active_rules,
-                category_overrides=self._category_overrides,
+    def _on_scan_succeeded(self, payload: dict):
+        if payload.get("cancelled"):
+            self.status_label.setText("Scan cancelled. Previous scan results remain active.")
+            return
+
+        if payload.get("db_available"):
+            self.db_available = True
+
+        self.report = payload["report"]
+        self._category_overrides.clear()
+        self._preview_checked_sources.clear()
+        self._last_org_result = None
+        self.plan = payload["plan"]
+        self._search_index = payload["search_index"]
+        self.current_scan_id = payload["scan_id"]
+
+        self.update_dashboard()
+        self.refresh_preview()
+        self.refresh_history()
+
+        if self.current_scan_id is not None:
+            self.status_label.setText(
+                f"Scan complete. {self.plan.total_files} "
+                "files ready for review. Nothing was moved."
             )
-            self._search_index = SearchIndex.from_scan(self.report, self.plan)
-
-            details = (
-                f"{self.report.total_files} files detected "
-                f"({format_size(self.report.total_size)}), "
-                f"{self.plan.total_files} ready for review, "
-                f"{len(self.plan.skipped)} skipped."
-            )
-            if self.report.errors:
-                details += f" {len(self.report.errors)} item warning(s)."
-
-            self.current_scan_id = self._record_scan_safely(
-                folder=self.report.folder,
-                total_files=self.report.total_files,
-                total_size=self.report.total_size,
-                ready_files=self.plan.total_files,
-                skipped_files=len(self.plan.skipped),
-                scan_status="COMPLETED",
-                event_type="SCAN_COMPLETED",
-                event_details=details,
+        else:
+            self.status_label.setText(
+                f"Scan complete. {self.plan.total_files} "
+                "files ready for review. Nothing was moved (history unavailable)."
             )
 
-            self.update_dashboard()
-            self.refresh_preview()
-            self.refresh_history()
+        self.navigate("Dashboard")
 
-            if self.current_scan_id is not None:
-                self.status_label.setText(
-                    f"Scan complete. {self.plan.total_files} "
-                    "files ready for review. Nothing was moved."
-                )
-            else:
-                self.status_label.setText(
-                    f"Scan complete. {self.plan.total_files} "
-                    "files ready for review. Nothing was moved (history unavailable)."
-                )
-
-            self.navigate("Dashboard")
-
-        except Exception as error:
+    def _on_scan_failed(self, error_message: str):
+        if self.report is None and self.plan is None:
             self.current_scan_id = None
-            self._record_scan_safely(
-                folder=str(folder),
-                total_files=0,
-                total_size=0,
-                ready_files=0,
-                skipped_files=0,
-                scan_status="FAILED",
-                event_type="SCAN_FAILED",
-                event_details=str(error),
-            )
-            self.refresh_history()
-            QMessageBox.critical(self, "Scan failed", str(error))
-            self.status_label.setText("Scan failed.")
-        finally:
-            self.scan_button.setEnabled(True)
-            self.quick_scan_btn.setEnabled(True)
+        self.refresh_history()
+        QMessageBox.critical(self, "Scan failed", error_message)
+        self.status_label.setText("Scan failed.")
 
     def _record_scan_safely(
         self,
@@ -2598,6 +2704,7 @@ class HomingDashboard(QMainWindow, Stage2PagesMixin):
         return count
 
     def _set_busy(self, busy: bool):
+        self.folder_select.setEnabled(not busy)
         self.scan_button.setEnabled(not busy)
         self.quick_scan_btn.setEnabled(not busy)
         self.refresh_preview_button.setEnabled(not busy)
@@ -2616,6 +2723,10 @@ class HomingDashboard(QMainWindow, Stage2PagesMixin):
 
     def closeEvent(self, event):
         if (self._active_worker is not None and self._active_worker.isRunning()) or self._stage2_scan_running():
+            if self._active_worker is not None and self._active_worker.isRunning() and getattr(
+                self._active_worker, "_pass_cancel_check", False
+            ):
+                self._active_worker.request_cancel()
             if self._stage2_scan_running():
                 self.cancel_stage2_scan()
             QMessageBox.information(
@@ -2672,21 +2783,76 @@ class HomingDashboard(QMainWindow, Stage2PagesMixin):
         )
 
         worker = _TaskWorker(
-            execute_organization_plan,
+            self._run_organize_task,
             approved_moves=approved_moves,
             scan_id=self.current_scan_id,
             folder=self.report.folder,
             db_path=self._db_path,
+            db_available=self.db_available,
         )
         self._active_worker = worker
         worker.progress.connect(self._on_organize_progress)
         worker.succeeded.connect(self._on_organize_succeeded)
         worker.failed.connect(self._on_organize_failed)
         worker.finished.connect(self._clear_active_worker)
+        worker.finished.connect(worker.deleteLater)
         worker.start()
+
+    @staticmethod
+    def _run_organize_task(
+        approved_moves,
+        *,
+        scan_id: int | None,
+        folder: str,
+        db_path: Path | None,
+        db_available: bool,
+        progress_callback=None,
+    ) -> dict:
+        """Execute approved file moves and refresh scan/plan/search state off the UI thread."""
+        result = execute_organization_plan(
+            approved_moves,
+            scan_id=scan_id,
+            folder=folder,
+            db_path=db_path,
+            progress_callback=progress_callback,
+        )
+
+        refreshed_report = None
+        refreshed_plan = None
+        refreshed_index = None
+        refresh_error: str | None = None
+        try:
+            refreshed_report = scan_folder(folder)
+            try:
+                active_rules = (
+                    load_rules(enabled_only=True, db_path=db_path)
+                    if db_available
+                    else []
+                )
+            except Exception:
+                active_rules = []
+            refreshed_plan = create_organization_plan(
+                refreshed_report,
+                rules=active_rules,
+                category_overrides={},
+            )
+            refreshed_index = SearchIndex.from_scan(refreshed_report, refreshed_plan)
+        except Exception as error:
+            refresh_error = str(error)
+
+        return {
+            "result": result,
+            "report": refreshed_report,
+            "plan": refreshed_plan,
+            "search_index": refreshed_index,
+            "refresh_error": refresh_error,
+        }
 
     def _clear_active_worker(self):
         self._active_worker = None
+        if hasattr(self, "cancel_scan_button"):
+            self.cancel_scan_button.setVisible(False)
+            self.cancel_scan_button.setEnabled(True)
         self.undo_progress_panel.setVisible(False)
         self._set_busy(False)
 
@@ -2694,17 +2860,39 @@ class HomingDashboard(QMainWindow, Stage2PagesMixin):
         self.org_progress_panel.update_progress(current, total, filename)
         self.preview_status.setText(f"Organising {current} of {total}: {filename}")
 
-    def _on_organize_succeeded(self, result):
+    def _on_organize_succeeded(self, payload):
+        if isinstance(payload, dict):
+            result = payload["result"]
+            refreshed_report = payload.get("report")
+            refreshed_plan = payload.get("plan")
+            refreshed_index = payload.get("search_index")
+            refresh_error = payload.get("refresh_error")
+        else:
+            result = payload
+            refreshed_report = None
+            refreshed_plan = None
+            refreshed_index = None
+            refresh_error = None
+
         self._last_org_result = result
         self._preview_checked_sources.clear()
 
-        try:
-            if self.report is not None:
-                self.report = scan_folder(self.report.folder)
-                self._category_overrides.clear()
-                self._recompute_plan_from_scan()
-        except OSError:
-            pass
+        if refreshed_report is not None and refreshed_plan is not None:
+            self.report = refreshed_report
+            self._category_overrides.clear()
+            self.plan = refreshed_plan
+            self._search_index = (
+                refreshed_index
+                if refreshed_index is not None
+                else SearchIndex.from_scan(refreshed_report, refreshed_plan)
+            )
+            self.update_dashboard()
+            self.refresh_preview()
+        else:
+            for row in range(self.preview_table.rowCount()):
+                chk = self.preview_table.item(row, 0)
+                if chk is not None and chk.checkState() == Qt.CheckState.Checked:
+                    chk.setCheckState(Qt.CheckState.Unchecked)
 
         self.refresh_history()
 
@@ -2720,8 +2908,11 @@ class HomingDashboard(QMainWindow, Stage2PagesMixin):
         )
         self.organise_stack.setCurrentIndex(3)
 
-        self.status_label.setText(result.details)
-        self.preview_status.setText(result.details)
+        status_text = result.details
+        if refresh_error:
+            status_text = f"{result.details} (Refresh warning: {refresh_error})"
+        self.status_label.setText(status_text)
+        self.preview_status.setText(status_text)
 
         summary_msg = (
             f"Organisation finished ({self.format_status_label(result.status)}).\n\n"

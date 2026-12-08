@@ -37,6 +37,7 @@ EXCLUDED_MODULES = [
     "unittest",
     "pydoc",
     "doctest",
+    "test_async_scan",
     "test_database",
     "test_duplicate_finder",
     "test_folder_analyzer",
